@@ -1,0 +1,69 @@
+From 2943b8a963e0d54e12ffbf42bf1b49e793c2c701 Mon Sep 17 00:00:00 2001
+From: Huba Nagy <huba@sleepless-in-helsinki.fi>
+Date: Wed, 9 Dec 2026 14:39:42 +0200
+Subject: [PATCH] arm64: dts: rockchip: odroid-m2: fix Ethernet TX corruption
+ at 1 Gbps
+
+The GMAC1 node relies on phy-mode = "rgmii-id" so that the RTL8211F PHY
+inserts the RGMII TX and RX delays, and it does not provide tx_delay /
+rx_delay properties.
+
+dwmac-rk applies fallback MAC-side delay values (0x30 / 0x10) when those
+properties are absent, so the delay ends up applied twice: once inside the
+PHY and once on the MAC delay line. At 1 Gbps the resulting skew is large
+enough to corrupt every transmitted frame while RX stays clean, giving a
+link that reports up but carries no usable traffic:
+
+  rk_gmac-dwmac fe1c0000.ethernet eth0: Link is Up - 1Gbps/Full - flow control rx/tx
+  rk_gmac-dwmac fe1c0000.ethernet: cannot read property tx_delay and rx_delay, set them respectively to 0x30 and 0x10
+
+On an ODROID-M2 with RTL8211F this manifests as DHCP never completing and
+a continuously rising RxCrcErr counter on the link partner (roughly one
+corrupted frame per second while rx_packets stays flat), while the same
+board running a kernel that leaves the delay line disabled when the
+properties are absent negotiates and passes traffic normally. The failure
+therefore appears as a regression at a specific kernel version rather than
+as a boot-time error.
+
+Use the MAC delay line instead of the PHY-internal delays, with the values
+used by the vendor and community trees for this board.
+
+Tested on Hardkernel ODROID-M2 (RK3588S2): DHCP, SSH and sustained
+traffic at 1 Gbps over IPv4 and IPv6 with no CRC errors reported by the
+peer.
+
+Link: https://github.com/armbian/build/blob/main/patch/kernel/archive/rockchip64-6.18/board-odroidm2-fix-for-ethernet.patch
+Link: https://lists.infradead.org/pipermail/linux-arm-kernel/2025-August/1053632.html
+Signed-off-by: Huba Nagy <huba@sleepless-in-helsinki.fi>
+---
+ arch/arm64/boot/dts/rockchip/rk3588s-odroid-m2.dts | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3588s-odroid-m2.dts b/arch/arm64/boot/dts/rockchip/rk3588s-odroid-m2.dts
+index ea4d86a..d4fc820 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3588s-odroid-m2.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3588s-odroid-m2.dts
+@@ -229,9 +229,9 @@
+ };
+ 
+ &gmac1 {
+-	clock_in_out = "output";
++	clock_in_out = "input";
+ 	phy-handle = <&rgmii_phy1>;
+-	phy-mode = "rgmii-id";
++	phy-mode = "rgmii";
+ 	phy-supply = <&vcc_3v3_s0>;
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&gmac1_miim
+@@ -241,6 +241,8 @@
+ 		     &gmac1_rgmii_bus
+ 		     &gmac1_clkinout>;
+ 	status = "okay";
++	tx_delay = <0x3a>;
++	rx_delay = <0x3e>;
+ };
+ 
+ &gpu {
+-- 
+2.56.1
+
