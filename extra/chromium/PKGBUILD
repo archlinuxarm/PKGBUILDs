@@ -17,7 +17,7 @@ highmem=1
 buildarch=8
 
 pkgname=chromium
-pkgver=159.0.8154.58
+pkgver=159.0.8154.107
 pkgrel=1
 _launcher_ver=8
 _manual_clone=0
@@ -109,6 +109,7 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         chromium-158-isolatedDeclarations.patch
         chromium-157-typescript.patch
         chromium-158-revert-gn-check-includes.patch
+        chromium-159-libdrm-includes.patch
         compiler-rt-adjust-paths.patch
         increase-fortify-level.patch
         enable-widevine-arm64.patch
@@ -116,7 +117,7 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         glibc-2.42-baud-rate-fix.patch
         0001-Run-blink-bindings-generation-single-threaded.patch
         0002-Fix-distcc.patch)
-sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
+sha256sums=('393c87b5e5d2d7c4a4ee6c2f69bdb744ae4b08c5edce2b66c206028010f1eff7'
             'f2119ac50e75bde8591829e090f4b78b45361e92e799ab972a619ea27c7aa9ea'
             '11a96ffa21448ec4c63dd5c8d6795a1998d8e5cd5a689d91aea4d2bdd13fb06e'
             '4fc040a0656a0a524dd8ad090cd129fc5b6cb21adcc66be82080165789e8c13e'
@@ -133,6 +134,7 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             '3b663878c6b05e612ba103152c48f91dde27cabe7d55ba48427a72829ff4922f'
             '655a43eaff824ba27f359790c31c43abd9fc4234026b0d039b8f2633dcb057cb'
             'a41079e62008c016c179643f085107a55b095c8e2d64867b701ff0047951b0b6'
+            '7c3303d0ef639bf79249b68e0f3deb6a6cc41e3b5e6bad58da9b1bcaf4b859af'
             'ec8e49b7114e2fa2d359155c9ef722ff1ba5fe2c518fa48e30863d71d3b82863'
             'd634d2ce1fc63da7ac41f432b1e84c59b7cceabf19d510848a7cff40c8025342'
             '5ee4bb69379ac0cea7946c9f8f4ca9e20e0a9e4ee2ee9121eb0ebbb94dd7e928'
@@ -169,7 +171,9 @@ declare -gA _system_libs=(
   #[libvpx]=libvpx
   [libwebp]=libwebp
   [libxml]=libxml2
-  [libxslt]=libxslt
+  # Bundle until CVE-2026-153182, CVE-2026-153231, CVE-2026-153258 are patched in libxslt
+  # https://gitlab.archlinux.org/archlinux/packaging/packages/libxslt/-/merge_requests/2
+  #[libxslt]=libxslt
   [openh264]=openh264
   [opus]=opus
   #[re2]=re2          # needs libstdc++
@@ -274,6 +278,8 @@ prepare() {
 
   patch -Np1 -i ../chromium-158-revert-gn-check-includes.patch
 
+  patch -Np1 -i ../chromium-159-libdrm-includes.patch
+
   # The unbundled brotli doesn't provide brotli:headers
   sed -i '/brotli:headers/ d' third_party/pdfium/core/fxcodec/BUILD.gn
 
@@ -282,24 +288,25 @@ prepare() {
   sed -i '/^    "\/\/third_party\/zstd:headers",$/d' \
     tools/binary_size/libsupersize/viewer/caspian/BUILD.gn
 
+  local _goarch="$(go env GOARCH)"
   # Link to system tools required by the build
   mkdir -p third_party/node/linux/node-linux-x64/bin \
            third_party/jdk/current/bin \
            third_party/rust-toolchain/bin \
-           third_party/dawn/tools/golang/linux-arm64/bin \
+           third_party/dawn/tools/golang/linux-${_goarch}/bin \
            third_party/rust-toolchain/crubit/lib/third_party/
 
   ln -s /usr/bin/node third_party/node/linux/node-linux-x64/bin/
   ln -s /usr/bin/java third_party/jdk/current/bin/
   if (( !_manual_clone )); then
     ln -s /usr/bin/rustc third_party/rust-toolchain/bin/
-    ln -s /usr/bin/go third_party/dawn/tools/golang/linux-arm64/bin/
+    ln -s /usr/bin/go third_party/dawn/tools/golang/linux-${_goarch}/bin/
     ln -s "$srcdir/crubit" third_party/rust-toolchain/crubit/lib/third_party/crubit
   fi
 
-  # remove x86_64 binary and use our own
-  rm -f third_party/gperf/cipd/bin/gperf
-  ln -s /usr/bin/gperf third_party/gperf/cipd/bin/
+  # replace precompiled upstream binaries with our own
+  ln -sf /usr/bin/gperf third_party/gperf/cipd/bin/
+  ln -sf /usr/bin/gn buildtools/linux64/
 
   rm -rf third_party/devtools-frontend/src/node_modules/esbuild/
   ln -s /usr/lib/node_modules/esbuild/ third_party/devtools-frontend/src/node_modules/esbuild
