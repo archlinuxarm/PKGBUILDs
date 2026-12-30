@@ -3,6 +3,7 @@
 set -e
 
 LOCALEGEN=/etc/locale.gen
+LOCALEGEN_D="${LOCALEGEN}.d"
 LOCALES=/usr/share/i18n/locales
 LOCALES_OVERRIDES=/usr/local/share/i18n/locales
 LOCALE_ARCHIVE=/usr/lib/locale/locale-archive
@@ -13,7 +14,11 @@ if [ -n "$POSIXLY_CORRECT" ]; then
   unset POSIXLY_CORRECT
 fi
 
-[ -f $LOCALEGEN -a -s $LOCALEGEN ] || exit 0;
+has_config=
+for f in "$LOCALEGEN" "$LOCALEGEN_D"/*.gen; do
+  [ -s "$f" ] && has_config=1 && break
+done
+[ -n "$has_config" ] || exit 0
 
 umask 022
 
@@ -29,45 +34,52 @@ mkdir -p "$(dirname "$LOCALE_ARCHIVE_BUILD")"
 
 is_entry_ok() {
   if [ -z "$locale" ] || [ -z "$charset" ]; then
-    echo "error: Bad entry '$locale $charset'"
+    echo "error: $1: Bad entry '$locale $charset'"
     return 1
   fi
 }
 
-echo "Generating locales..."
-while read -r locale charset; do
-  if [ -z "$locale" ] || [ "${locale#\#}" != "$locale" ]; then continue; fi
-  is_entry_ok || continue
+generate_from() {
+  while read -r locale charset || [ -n "$locale" ]; do
+    if [ -z "$locale" ] || [ "${locale#\#}" != "$locale" ]; then continue; fi
+    is_entry_ok "$1" || continue
 
-  # strip charmap and at-suffix for locale base
-  locale_base="${locale%%.*}"
-  locale_base="${locale_base%%@*}"
+    # strip charmap and at-suffix for locale base
+    locale_base="${locale%%.*}"
+    locale_base="${locale_base%%@*}"
 
-  # optional at-suffix
-  locale_at="${locale#*@}"
-  [ "$locale_at" = "$locale" ] && locale_at= || locale_at="@$locale_at"
+    # optional at-suffix
+    locale_at="${locale#*@}"
+    [ "$locale_at" = "$locale" ] && locale_at= || locale_at="@$locale_at"
 
-  printf "  %s.%s%s..." "$locale_base" "$charset" "$locale_at"
+    printf "  %s.%s%s..." "$locale_base" "$charset" "$locale_at"
 
-  # fully matching override locale
-  if [ -e "$LOCALES_OVERRIDES/$locale" ]; then
-    input="$LOCALES_OVERRIDES/$locale"
-  # fully matching vendor locale
-  elif [ -e "$LOCALES/$locale" ]; then
-    input="$locale"
-  # fallback to partial matches
-  else
-    # locale base with optional at-suffix
-    input="$locale_base$locale_at"
-    # override partial locale
-    if [ -e "$LOCALES_OVERRIDES/$input" ]; then
-      input="$LOCALES_OVERRIDES/$input"
+    # fully matching override locale
+    if [ -e "$LOCALES_OVERRIDES/$locale" ]; then
+      input="$LOCALES_OVERRIDES/$locale"
+    # fully matching vendor locale
+    elif [ -e "$LOCALES/$locale" ]; then
+      input="$locale"
+    # fallback to partial matches
+    else
+      # locale base with optional at-suffix
+      input="$locale_base$locale_at"
+      # override partial locale
+      if [ -e "$LOCALES_OVERRIDES/$input" ]; then
+        input="$LOCALES_OVERRIDES/$input"
+      fi
     fi
-  fi
 
-  localedef --prefix="$LOCALE_ARCHIVE_BUILD_DIR" -i "$input" -c -f "$charset" -A /usr/share/locale/locale.alias "$locale" || :
-  echo ' done'
-done < $LOCALEGEN
+    localedef --prefix="$LOCALE_ARCHIVE_BUILD_DIR" -i "$input" -c -f "$charset" -A /usr/share/locale/locale.alias "$locale" || :
+    echo ' done'
+  done < "$1"
+}
+
+echo "Generating locales..."
+for f in "$LOCALEGEN" "$LOCALEGEN_D"/*.gen; do
+  [ -s "$f" ] || continue
+  generate_from "$f"
+done
 
 if [ -f "$LOCALE_ARCHIVE_BUILD" ]; then
   mv -f "$LOCALE_ARCHIVE_BUILD" "$LOCALE_ARCHIVE"
